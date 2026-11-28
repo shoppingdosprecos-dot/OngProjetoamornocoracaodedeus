@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import type { AidCategoryId, AidRequestPayload, AidRequestRecord, RequestStatus } from '../src/types/aid.ts';
+import type { AidCategoryId, AidRequestPayload, AidRequestRecord, RequestStatus } from '../src/types/aid';
 
 const DATA_DIR = process.env.VERCEL
   ? '/tmp/panc-data'

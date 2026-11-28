@@ -1,0 +1,236 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'shoppingdosprecos@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'cadeira_rodas',
+        'cadeira_higienica',
+        'muletas',
+        'andadores',
+        'cama_hospitalar',
+        'protese_perna',
+        'fraldas_geriatricas',
+        'medicacoes',
+        'tipoia',
+        'bota_ortopedica'
+      ];
+    }
+
+    function isValidStatus(st) {
+      return st in ['recebido', 'em_triagem', 'aprovado', 'entregue'];
+    }
+
+    function isValidProtocol(p) {
+      return p is string && p.size() >= 10 && p.size() <= 24 && p.matches('^AMC-[0-9]{4}-[0-9]{4,6}$');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidAidRequest(data) {
+      return data.keys().hasAll([
+        'id',
+        'protocol',
+        'categoryId',
+        'categoryLabel',
+        'fullName',
+        'hasDocumentPhoto',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'protocol',
+        'categoryId',
+        'categoryLabel',
+        'fullName',
+        'address',
+        'phone',
+        'weightKg',
+        'amputationTime',
+        'diaperSize',
+        'orthopedicSize',
+        'observations',
+        'hasDocumentPhoto',
+        'status',
+        'triageNotes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidProtocol(data.protocol) &&
+      isValidCategory(data.categoryId) &&
+      data.categoryLabel is string && data.categoryLabel.size() >= 3 && data.categoryLabel.size() <= 80 &&
+      data.fullName is string && data.fullName.size() >= 3 && data.fullName.size() <= 120 &&
+      isOptionalString(data, 'address', 300) &&
+      isOptionalString(data, 'phone', 30) &&
+      isOptionalString(data, 'weightKg', 10) &&
+      isOptionalString(data, 'amputationTime', 80) &&
+      (!('diaperSize' in data) || (data.diaperSize in ['P', 'M', 'G', 'EG'])) &&
+      isOptionalString(data, 'orthopedicSize', 80) &&
+      isOptionalString(data, 'observations', 500) &&
+      isOptionalString(data, 'triageNotes', 500) &&
+      data.hasDocumentPhoto is bool &&
+      isValidStatus(data.status) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAidTracking(data) {
+      return data.keys().hasAll([
+        'requestId',
+        'protocol',
+        'categoryId',
+        'categoryLabel',
+        'fullName',
+        'fullNameNormalized',
+        'status',
+        'triageNotes',
+        'hasDocumentPhoto',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'requestId',
+        'protocol',
+        'categoryId',
+        'categoryLabel',
+        'fullName',
+        'fullNameNormalized',
+        'status',
+        'triageNotes',
+        'hasDocumentPhoto',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.requestId) &&
+      isValidProtocol(data.protocol) &&
+      isValidCategory(data.categoryId) &&
+      data.categoryLabel is string && data.categoryLabel.size() >= 3 && data.categoryLabel.size() <= 80 &&
+      data.fullName is string && data.fullName.size() >= 3 && data.fullName.size() <= 120 &&
+      data.fullNameNormalized is string && data.fullNameNormalized.size() >= 3 && data.fullNameNormalized.size() <= 120 &&
+      isValidStatus(data.status) &&
+      data.triageNotes is string && data.triageNotes.size() <= 500 &&
+      data.hasDocumentPhoto is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAidDocument(data) {
+      return data.keys().hasAll([
+        'requestId',
+        'documentType',
+        'imageDataUrl',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'requestId',
+        'documentType',
+        'imageDataUrl',
+        'createdAt'
+      ]) &&
+      isValidId(data.requestId) &&
+      data.documentType in ['rg', 'prescription'] &&
+      data.imageDataUrl is string && data.imageDataUrl.size() >= 30 && data.imageDataUrl.size() <= 650000 &&
+      data.createdAt is timestamp;
+    }
+
+    // PII Collection: Only admins can read, list, update, or delete.
+    // Citizens can create atomically alongside the public tracking index.
+    match /aid_requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin() && existing().id is string;
+      allow create: if isValidId(requestId) &&
+        isValidAidRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().status == 'recebido' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/aid_tracking/$(incoming().protocol));
+      allow update: if isValidId(requestId) &&
+        isValidAidRequest(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().protocol == existing().protocol &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'entregue' || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'triageNotes', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Public Non-PII Tracking Index (lookup by protocol or full name without login)
+    match /aid_tracking/{protocolId} {
+      allow get: if isValidId(protocolId) && isValidProtocol(protocolId);
+      allow list: if existing().protocol is string && existing().fullNameNormalized is string && existing().fullNameNormalized.size() >= 3;
+      allow create: if isValidId(protocolId) &&
+        isValidProtocol(protocolId) &&
+        isValidAidTracking(incoming()) &&
+        incoming().protocol == protocolId &&
+        incoming().status == 'recebido' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/aid_requests/$(incoming().requestId));
+      allow update: if isValidId(protocolId) &&
+        isValidProtocol(protocolId) &&
+        isValidAidTracking(incoming()) &&
+        isAdmin() &&
+        incoming().requestId == existing().requestId &&
+        incoming().protocol == existing().protocol &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'entregue' || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'triageNotes', 'updatedAt']);
+      allow delete: if isValidId(protocolId) && isAdmin();
+    }
+
+    // Isolated Document Photos (RG front & medical prescription) - Admin Read Only
+    match /aid_request_documents/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin() && existing().requestId is string;
+      allow create: if isValidId(requestId) &&
+        isValidAidDocument(incoming()) &&
+        incoming().requestId == requestId &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/aid_requests/$(requestId));
+      allow update: if false;
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Admin Allowlist
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

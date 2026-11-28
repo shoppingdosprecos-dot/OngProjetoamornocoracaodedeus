@@ -59,7 +59,7 @@ async function compressImageDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('Não foi possível processar a imagem.'));
       img.onload = () => {
-        const maxDim = 1600;
+        const maxDim = 1200;
         let w = img.width;
         let h = img.height;
         if (w > maxDim || h > maxDim) {
@@ -78,7 +78,13 @@ async function compressImageDataUrl(file: File): Promise<string> {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.88));
+        let quality = 0.84;
+        let out = canvas.toDataURL('image/jpeg', quality);
+        while (out.length > 520000 && quality > 0.45) {
+          quality = Number((quality - 0.1).toFixed(2));
+          out = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(out);
       };
       img.src = reader.result;
     };
@@ -181,11 +187,22 @@ export function RequestFormSection({
       setOrthopedicSize('');
       setObservations('');
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Não foi possível registrar sua solicitação. Tente novamente em instantes.'
-      );
+      let friendly = 'Não foi possível registrar sua solicitação. Tente novamente em instantes.';
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          if (parsed?.error) {
+            friendly = parsed.error.includes('Quota exceeded')
+              ? 'Limite diário gratuito do banco de dados atingido. Tente novamente amanhã.'
+              : `Erro ao gravar no banco de dados: ${parsed.error}`;
+          } else {
+            friendly = err.message;
+          }
+        } catch {
+          friendly = err.message;
+        }
+      }
+      setErrorMsg(friendly);
     } finally {
       setIsSubmitting(false);
     }

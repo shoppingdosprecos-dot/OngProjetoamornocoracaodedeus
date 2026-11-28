@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "AidRequest": {
+      "title": "AidRequest",
+      "description": "Solicitação completa de auxílio assistencial com dados pessoais protegidos para triagem da ONG Projeto Amor no Coração.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único do pedido."
+        },
+        "protocol": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^AMC-[0-9]{4}-[0-9]{4,6}$",
+          "description": "Código público de protocolo de atendimento."
+        },
+        "categoryId": {
+          "type": "string",
+          "enum": [
+            "cadeira_rodas",
+            "cadeira_higienica",
+            "muletas",
+            "andadores",
+            "cama_hospitalar",
+            "protese_perna",
+            "fraldas_geriatricas",
+            "medicacoes",
+            "tipoia",
+            "bota_ortopedica"
+          ],
+          "description": "Identificador da categoria do equipamento ou assistência."
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "description": "Nome exibido da categoria solicitada."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Nome completo do beneficiário."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Endereço completo para entrega."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Telefone ou WhatsApp de contato."
+        },
+        "weightKg": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Peso aproximado em quilogramas."
+        },
+        "amputationTime": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Tempo de amputação para próteses de perna."
+        },
+        "diaperSize": {
+          "type": "string",
+          "enum": ["P", "M", "G", "EG"],
+          "description": "Tamanho da fralda geriátrica."
+        },
+        "orthopedicSize": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Medida ou lado para tipóia ou bota ortopédica."
+        },
+        "observations": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Observações adicionais do pedido."
+        },
+        "hasDocumentPhoto": {
+          "type": "boolean",
+          "description": "Indica se há foto de RG ou receita anexada."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["recebido", "em_triagem", "aprovado", "entregue"],
+          "description": "Status atual da solicitação."
+        },
+        "triageNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Observação da equipe de triagem social."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora de criação no servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora da última atualização."
+        }
+      },
+      "required": [
+        "id",
+        "protocol",
+        "categoryId",
+        "categoryLabel",
+        "fullName",
+        "hasDocumentPhoto",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AidTracking": {
+      "title": "AidTracking",
+      "description": "Índice público sem PII para acompanhamento de status por protocolo ou nome completo.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referência ao documento em aid_requests."
+        },
+        "protocol": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^AMC-[0-9]{4}-[0-9]{4,6}$",
+          "description": "Código de protocolo usado como ID do documento."
+        },
+        "categoryId": {
+          "type": "string",
+          "enum": [
+            "cadeira_rodas",
+            "cadeira_higienica",
+            "muletas",
+            "andadores",
+            "cama_hospitalar",
+            "protese_perna",
+            "fraldas_geriatricas",
+            "medicacoes",
+            "tipoia",
+            "bota_ortopedica"
+          ],
+          "description": "Categoria da solicitação."
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "description": "Nome da categoria."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Nome completo para exibição na consulta."
+        },
+        "fullNameNormalized": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Nome normalizado em minúsculas sem acentos para busca."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["recebido", "em_triagem", "aprovado", "entregue"],
+          "description": "Status atual da triagem."
+        },
+        "triageNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Retorno público da equipe social."
+        },
+        "hasDocumentPhoto": {
+          "type": "boolean",
+          "description": "Indica se documento foi anexado."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor."
+        }
+      },
+      "required": [
+        "requestId",
+        "protocol",
+        "categoryId",
+        "categoryLabel",
+        "fullName",
+        "fullNameNormalized",
+        "status",
+        "triageNotes",
+        "hasDocumentPhoto",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AidRequestDocument": {
+      "title": "AidRequestDocument",
+      "description": "Imagem comprimida do RG (frente) ou receita médica atualizada isolada para leitura exclusiva da triagem administrativa.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID da solicitação vinculada."
+        },
+        "documentType": {
+          "type": "string",
+          "enum": ["rg", "prescription"],
+          "description": "Tipo de documento anexado."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 650000,
+          "description": "Data URL JPEG comprimida abaixo do limite de 1MB do Firestore."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora de envio."
+        }
+      },
+      "required": ["requestId", "documentType", "imageDataUrl", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registro de voluntário administrador autorizado para triagem.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "E-mail verificado do coordenador."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Papel administrativo."
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/aid_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AidRequest" },
+      "description": "Solicitações completas com PII (endereço, telefone, peso, tamanho) legíveis apenas pela equipe administradora."
+    },
+    "/aid_tracking/{protocolId}": {
+      "schema": { "$ref": "#/entities/AidTracking" },
+      "description": "Índice sem PII para acompanhamento aberto por protocolo ou nome completo."
+    },
+    "/aid_request_documents/{requestId}": {
+      "schema": { "$ref": "#/entities/AidRequestDocument" },
+      "description": "Fotos de RG (frente) e receitas médicas atualizadas isoladas para acesso exclusivo da triagem admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Lista de administradores autorizados."
+    }
+  }
+}

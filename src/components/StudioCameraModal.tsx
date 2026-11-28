@@ -119,7 +119,7 @@ export function StudioCameraModal({
 
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1600;
+      const maxDim = 1200;
       let targetW = img.width;
       let targetH = img.height;
       if (targetW > maxDim || targetH > maxDim) {
@@ -185,7 +185,12 @@ export function StudioCameraModal({
 
   const handleConfirm = () => {
     if (!previewCanvasRef.current) return;
-    const finalDataUrl = previewCanvasRef.current.toDataURL('image/jpeg', 0.88);
+    let quality = 0.84;
+    let finalDataUrl = previewCanvasRef.current.toDataURL('image/jpeg', quality);
+    while (finalDataUrl.length > 520000 && quality > 0.45) {
+      quality = Number((quality - 0.1).toFixed(2));
+      finalDataUrl = previewCanvasRef.current.toDataURL('image/jpeg', quality);
+    }
     onConfirmPhoto(finalDataUrl);
     onClose();
   };

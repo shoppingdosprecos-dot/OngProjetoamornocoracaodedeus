@@ -1,7 +1,21 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  Timestamp,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AidCategoryId,
   AidRequestPayload,
   AidRequestRecord,
+  DiaperSize,
   RequestStatus,
   TrackingResult,
 } from '../types/aid';
@@ -29,6 +43,13 @@ function normalizeSearchText(text: string): string {
     .trim();
 }
 
+function clampString(val: string | undefined, maxLen: number): string | undefined {
+  if (!val) return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
 function generateLocalId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -46,6 +67,16 @@ function generateProtocol(existing: AidRequestRecord[]): string {
     }
   }
   return `AMC-${year}-${Date.now().toString().slice(-4)}`;
+}
+
+function timestampToIso(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'string' && value.length > 0) {
+    return value;
+  }
+  return new Date().toISOString();
 }
 
 export function validateAidPayload(body: Partial<AidRequestPayload>): string | null {
@@ -69,6 +100,9 @@ export function validateAidPayload(body: Partial<AidRequestPayload>): string | n
     }
     if (!body.rgFrontPhoto || !body.rgFrontPhoto.startsWith('data:image/')) {
       return 'Anexe ou fotografe a frente do RG.';
+    }
+    if (body.rgFrontPhoto.length > 650000) {
+      return 'A foto do RG ficou muito pesada. Tire novamente pelo Estúdio de Foto.';
     }
     return null;
   }
@@ -103,6 +137,9 @@ export function validateAidPayload(body: Partial<AidRequestPayload>): string | n
     if (!body.prescriptionPhoto || !body.prescriptionPhoto.startsWith('data:image/')) {
       return 'Anexe ou fotografe a receita médica atualizada.';
     }
+    if (body.prescriptionPhoto.length > 650000) {
+      return 'A foto da receita ficou muito pesada. Tire novamente pelo Estúdio de Foto.';
+    }
     return null;
   }
 
@@ -124,7 +161,7 @@ function writeFallbackStorage(records: AidRequestRecord[]): void {
   try {
     window.localStorage.setItem(FALLBACK_STORAGE_KEY, JSON.stringify(records));
   } catch {
-    // Quota exceeded or private mode — fail silently
+    // Quota exceeded or private mode
   }
 }
 
@@ -137,9 +174,9 @@ function openDatabase(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onerror = () => reject(request.error ?? new Error('Erro ao abrir IndexedDB'));
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      const dbRef = request.result;
+      if (!dbRef.objectStoreNames.contains(STORE_NAME)) {
+        dbRef.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -148,9 +185,9 @@ function openDatabase(): Promise<IDBDatabase> {
 
 async function getAllLocalRecords(): Promise<AidRequestRecord[]> {
   try {
-    const db = await openDatabase();
+    const dbRef = await openDatabase();
     return await new Promise<AidRequestRecord[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
+      const tx = dbRef.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.getAll();
       req.onsuccess = () => {
@@ -167,9 +204,9 @@ async function getAllLocalRecords(): Promise<AidRequestRecord[]> {
 
 async function putLocalRecord(record: AidRequestRecord): Promise<void> {
   try {
-    const db = await openDatabase();
+    const dbRef = await openDatabase();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = dbRef.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -183,9 +220,9 @@ async function putLocalRecord(record: AidRequestRecord): Promise<void> {
 
 async function deleteLocalRecord(id: string): Promise<void> {
   try {
-    const db = await openDatabase();
+    const dbRef = await openDatabase();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = dbRef.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -217,51 +254,116 @@ export async function submitAidRequest(payload: AidRequestPayload): Promise<AidR
     throw new Error(clientError);
   }
 
-  try {
-    const response = await fetch('/api/requests', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+  const localExisting = await getAllLocalRecords();
+  const requestId = generateLocalId();
+  const protocol = generateProtocol(localExisting);
 
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      const data = await response.json();
-      if (response.status === 400) {
-        throw new Error(data.error || 'Verifique os campos obrigatórios antes de enviar.');
-      }
-      if (response.ok && data.request) {
-        const created = data.request as AidRequestRecord;
-        await putLocalRecord(created);
-        return created;
-      }
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message && !err.message.includes('fetch')) {
-      // Re-throw genuine 400 validation errors from server
-      if (!err.message.includes('Failed to fetch') && !err.message.includes('NetworkError')) {
-        throw err;
-      }
-    }
+  const safeFullName = clampString(payload.fullName, 120)!;
+  const safeCategoryLabel = clampString(payload.categoryLabel, 80)!;
+  const safeAddress = clampString(payload.address, 300);
+  const safePhone = clampString(payload.phone, 30);
+  const safeWeightKg = clampString(payload.weightKg, 10);
+  const safeAmputationTime = clampString(payload.amputationTime, 80);
+  const safeOrthopedicSize = clampString(payload.orthopedicSize, 80);
+  const safeObservations = clampString(payload.observations, 500);
+
+  const photoDataUrl = payload.rgFrontPhoto || payload.prescriptionPhoto;
+  const photoType: 'rg' | 'prescription' | null = payload.rgFrontPhoto
+    ? 'rg'
+    : payload.prescriptionPhoto
+      ? 'prescription'
+      : null;
+  const hasDocumentPhoto = Boolean(photoDataUrl && photoType);
+
+  // Build strict Firestore document adhering to firebase-blueprint.json (no undefined keys)
+  const firestoreRequestDoc: Record<string, unknown> = {
+    id: requestId,
+    protocol,
+    categoryId: payload.categoryId,
+    categoryLabel: safeCategoryLabel,
+    fullName: safeFullName,
+    hasDocumentPhoto,
+    status: 'recebido',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (safeAddress) firestoreRequestDoc.address = safeAddress;
+  if (safePhone) firestoreRequestDoc.phone = safePhone;
+  if (safeWeightKg) firestoreRequestDoc.weightKg = safeWeightKg;
+  if (safeAmputationTime) firestoreRequestDoc.amputationTime = safeAmputationTime;
+  if (payload.diaperSize) firestoreRequestDoc.diaperSize = payload.diaperSize;
+  if (safeOrthopedicSize) firestoreRequestDoc.orthopedicSize = safeOrthopedicSize;
+  if (safeObservations) firestoreRequestDoc.observations = safeObservations;
+
+  const firestoreTrackingDoc = {
+    requestId,
+    protocol,
+    categoryId: payload.categoryId,
+    categoryLabel: safeCategoryLabel,
+    fullName: safeFullName,
+    fullNameNormalized: normalizeSearchText(safeFullName),
+    status: 'recebido',
+    triageNotes: '',
+    hasDocumentPhoto,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'aid_requests', requestId), firestoreRequestDoc);
+  batch.set(doc(db, 'aid_tracking', protocol), firestoreTrackingDoc);
+
+  if (hasDocumentPhoto && photoDataUrl && photoType) {
+    batch.set(doc(db, 'aid_request_documents', requestId), {
+      requestId,
+      documentType: photoType,
+      imageDataUrl: photoDataUrl,
+      createdAt: serverTimestamp(),
+    });
   }
 
-  // Fallback persistence in IndexedDB if serverless backend is unavailable or cold-starting
-  const existing = await getAllLocalRecords();
-  const now = new Date().toISOString();
-  const localRecord: AidRequestRecord = {
-    ...payload,
-    id: generateLocalId(),
-    protocol: generateProtocol(existing),
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `aid_requests/${requestId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const savedRecord: AidRequestRecord = {
+    id: requestId,
+    protocol,
+    categoryId: payload.categoryId,
+    categoryLabel: safeCategoryLabel,
+    fullName: safeFullName,
+    address: safeAddress,
+    phone: safePhone,
+    weightKg: safeWeightKg,
+    rgFrontPhoto: payload.rgFrontPhoto,
+    amputationTime: safeAmputationTime,
+    diaperSize: payload.diaperSize,
+    prescriptionPhoto: payload.prescriptionPhoto,
+    orthopedicSize: safeOrthopedicSize,
+    observations: safeObservations,
     status: 'recebido',
-    createdAt: now,
-    updatedAt: now,
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
-  await putLocalRecord(localRecord);
-  return localRecord;
+
+  await putLocalRecord(savedRecord);
+
+  // Sync non-blocking to local Express /api/requests when available
+  void fetch('/api/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => undefined);
+
+  return savedRecord;
 }
 
-export async function trackAidRequests(query: string): Promise<TrackingResult[]> {
-  const trimmed = query.trim();
+export async function trackAidRequests(queryText: string): Promise<TrackingResult[]> {
+  const trimmed = queryText.trim();
   if (trimmed.length < 2) {
     return [];
   }
@@ -284,24 +386,72 @@ export async function trackAidRequests(query: string): Promise<TrackingResult[]>
     })
     .map(toTrackingResult);
 
-  let serverMatches: TrackingResult[] = [];
-  try {
-    const res = await fetch(`/api/requests/track?q=${encodeURIComponent(trimmed)}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.requests)) {
-        serverMatches = data.requests as TrackingResult[];
+  const firestoreMatches: TrackingResult[] = [];
+  const isProtocolPattern = /^AMC-[0-9]{4}-[0-9]{4,6}$/i.test(normalizedUpper);
+
+  if (isProtocolPattern) {
+    const trackingPath = `aid_tracking/${normalizedUpper}`;
+    try {
+      const snap = await getDoc(doc(db, 'aid_tracking', normalizedUpper));
+      if (snap.exists()) {
+        const d = snap.data();
+        firestoreMatches.push({
+          id: String(d.requestId ?? snap.id),
+          protocol: String(d.protocol ?? snap.id),
+          categoryId: d.categoryId as AidCategoryId,
+          categoryLabel: String(d.categoryLabel ?? ''),
+          fullName: String(d.fullName ?? ''),
+          status: (d.status as RequestStatus) ?? 'recebido',
+          createdAt: timestampToIso(d.createdAt),
+          updatedAt: timestampToIso(d.updatedAt),
+          triageNotes: String(d.triageNotes ?? ''),
+          hasDocumentPhoto: Boolean(d.hasDocumentPhoto),
+        });
       }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, trackingPath);
     }
-  } catch {
-    // Use local IndexedDB matches seamlessly
+  } else {
+    const trackingPath = 'aid_tracking';
+    try {
+      const qRef = query(
+        collection(db, trackingPath),
+        orderBy('createdAt', 'desc'),
+        limit(120)
+      );
+      const snap = await getDocs(qRef);
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const itemFullNorm = String(d.fullNameNormalized ?? normalizeSearchText(String(d.fullName ?? '')));
+        const itemProtocol = String(d.protocol ?? docSnap.id);
+        if (
+          itemProtocol.toUpperCase() === normalizedUpper ||
+          (normalizedName.length >= 2 && itemFullNorm.includes(normalizedName))
+        ) {
+          firestoreMatches.push({
+            id: String(d.requestId ?? docSnap.id),
+            protocol: itemProtocol,
+            categoryId: d.categoryId as AidCategoryId,
+            categoryLabel: String(d.categoryLabel ?? ''),
+            fullName: String(d.fullName ?? ''),
+            status: (d.status as RequestStatus) ?? 'recebido',
+            createdAt: timestampToIso(d.createdAt),
+            updatedAt: timestampToIso(d.updatedAt),
+            triageNotes: String(d.triageNotes ?? ''),
+            hasDocumentPhoto: Boolean(d.hasDocumentPhoto),
+          });
+        }
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, trackingPath);
+    }
   }
 
   const merged = new Map<string, TrackingResult>();
   for (const item of localMatches) {
     merged.set(item.protocol || item.id, item);
   }
-  for (const item of serverMatches) {
+  for (const item of firestoreMatches) {
     const key = item.protocol || item.id;
     const prev = merged.get(key);
     if (!prev || item.updatedAt >= prev.updatedAt) {
@@ -314,78 +464,120 @@ export async function trackAidRequests(query: string): Promise<TrackingResult[]>
 
 export async function listAllAidRequests(): Promise<AidRequestRecord[]> {
   const localRecords = await getAllLocalRecords();
-  let serverRecords: AidRequestRecord[] = [];
+  const localById = new Map<string, AidRequestRecord>(localRecords.map((r) => [r.id, r]));
+  const merged = new Map<string, AidRequestRecord>(localRecords.map((r) => [r.id, r]));
 
-  try {
-    const res = await fetch('/api/requests');
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.requests)) {
-        serverRecords = data.requests as AidRequestRecord[];
-      }
-    }
-  } catch {
-    // Fallback to local records
-  }
-
-  const merged = new Map<string, AidRequestRecord>();
-  for (const rec of localRecords) {
-    merged.set(rec.id, rec);
-  }
-  for (const rec of serverRecords) {
-    const existing = merged.get(rec.id);
-    if (!existing || rec.updatedAt >= existing.updatedAt) {
-      merged.set(rec.id, rec);
-      await putLocalRecord(rec);
+  if (auth.currentUser) {
+    const requestsPath = 'aid_requests';
+    try {
+      const qRef = query(
+        collection(db, requestsPath),
+        orderBy('createdAt', 'desc'),
+        limit(200)
+      );
+      const snap = await getDocs(qRef);
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const existingLocal = localById.get(docSnap.id);
+        const record: AidRequestRecord = {
+          id: String(d.id ?? docSnap.id),
+          protocol: String(d.protocol ?? ''),
+          categoryId: d.categoryId as AidCategoryId,
+          categoryLabel: String(d.categoryLabel ?? ''),
+          fullName: String(d.fullName ?? ''),
+          address: typeof d.address === 'string' ? d.address : undefined,
+          phone: typeof d.phone === 'string' ? d.phone : undefined,
+          weightKg: typeof d.weightKg === 'string' ? d.weightKg : undefined,
+          amputationTime: typeof d.amputationTime === 'string' ? d.amputationTime : undefined,
+          diaperSize: typeof d.diaperSize === 'string' ? (d.diaperSize as DiaperSize) : undefined,
+          orthopedicSize: typeof d.orthopedicSize === 'string' ? d.orthopedicSize : undefined,
+          observations: typeof d.observations === 'string' ? d.observations : undefined,
+          status: (d.status as RequestStatus) ?? 'recebido',
+          triageNotes: typeof d.triageNotes === 'string' ? d.triageNotes : undefined,
+          createdAt: timestampToIso(d.createdAt),
+          updatedAt: timestampToIso(d.updatedAt),
+          rgFrontPhoto: existingLocal?.rgFrontPhoto,
+          prescriptionPhoto: existingLocal?.prescriptionPhoto,
+        };
+        merged.set(record.id, record);
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, requestsPath);
     }
   }
 
   return Array.from(merged.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export async function fetchDocumentPhotoForRequest(req: AidRequestRecord): Promise<string | null> {
+  if (req.rgFrontPhoto) return req.rgFrontPhoto;
+  if (req.prescriptionPhoto) return req.prescriptionPhoto;
+  if (!auth.currentUser) return null;
+
+  const docPath = `aid_request_documents/${req.id}`;
+  try {
+    const snap = await getDoc(doc(db, 'aid_request_documents', req.id));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return typeof d.imageDataUrl === 'string' ? d.imageDataUrl : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
 export async function updateAidRequestStatus(
-  id: string,
+  record: AidRequestRecord,
   status: RequestStatus,
   triageNotes?: string
 ): Promise<AidRequestRecord | null> {
-  try {
-    const res = await fetch(`/api/requests/${encodeURIComponent(id)}/status`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status, triageNotes }),
+  const safeNotes = clampString(triageNotes, 500) ?? '';
+  const nowIso = new Date().toISOString();
+
+  if (auth.currentUser) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'aid_requests', record.id), {
+      status,
+      triageNotes: safeNotes,
+      updatedAt: serverTimestamp(),
     });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.request) {
-        const updated = data.request as AidRequestRecord;
-        await putLocalRecord(updated);
-        return updated;
-      }
+    batch.update(doc(db, 'aid_tracking', record.protocol), {
+      status,
+      triageNotes: safeNotes,
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `aid_requests/${record.id}`);
     }
-  } catch {
-    // Continue to local IndexedDB update
   }
 
-  const all = await getAllLocalRecords();
-  const target = all.find((r) => r.id === id);
-  if (!target) return null;
-
   const updated: AidRequestRecord = {
-    ...target,
+    ...record,
     status,
-    triageNotes: triageNotes !== undefined ? triageNotes.trim() : target.triageNotes,
-    updatedAt: new Date().toISOString(),
+    triageNotes: safeNotes,
+    updatedAt: nowIso,
   };
   await putLocalRecord(updated);
   return updated;
 }
 
-export async function deleteAidRequest(id: string): Promise<boolean> {
-  await deleteLocalRecord(id);
-  try {
-    await fetch(`/api/requests/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  } catch {
-    // Local deletion already completed
+export async function deleteAidRequest(record: AidRequestRecord): Promise<boolean> {
+  if (auth.currentUser) {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'aid_requests', record.id));
+    batch.delete(doc(db, 'aid_tracking', record.protocol));
+    batch.delete(doc(db, 'aid_request_documents', record.id));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `aid_requests/${record.id}`);
+    }
   }
+
+  await deleteLocalRecord(record.id);
+  void fetch(`/api/requests/${encodeURIComponent(record.id)}`, { method: 'DELETE' }).catch(
+    () => undefined
+  );
   return true;
 }

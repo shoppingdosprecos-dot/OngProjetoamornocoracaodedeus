@@ -1,18 +1,24 @@
 import { useEffect, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
+  AlertCircle,
   CheckCircle2,
   ClipboardList,
   Clock,
+  Cloud,
   Eye,
+  LogOut,
   PackageCheck,
   Search,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { auth, googleProvider } from '../firebase';
 import type { AidRequestRecord, RequestStatus, TrackingResult } from '../types/aid';
 import {
   deleteAidRequest,
+  fetchDocumentPhotoForRequest,
   listAllAidRequests,
   trackAidRequests,
   updateAidRequestStatus,
@@ -82,8 +88,39 @@ export function TrackingAndTriageSection({
   // Triage tab state
   const [allRequests, setAllRequests] = useState<AidRequestRecord[]>([]);
   const [triageLoading, setTriageLoading] = useState(false);
+  const [triageError, setTriageError] = useState<string | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<{ title: string; src: string } | null>(null);
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
+  const [adminUser, setAdminUser] = useState<User | null>(() => auth.currentUser);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAdminUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const formatFriendlyError = (err: unknown): string => {
+    if (err instanceof Error) {
+      try {
+        const parsed = JSON.parse(err.message) as { error?: string };
+        if (parsed?.error) {
+          if (parsed.error.includes('Quota exceeded')) {
+            return 'Cota gratuita diária do Firestore atingida. Tente novamente amanhã.';
+          }
+          if (parsed.error.toLowerCase().includes('permission')) {
+            return 'Acesso de triagem na nuvem restrito ao e-mail coordenador autorizado.';
+          }
+          return parsed.error;
+        }
+      } catch {
+        return err.message;
+      }
+      return err.message;
+    }
+    return 'Não foi possível concluir a operação no Firestore.';
+  };
 
   const runSearch = async (queryValue: string) => {
     const trimmed = queryValue.trim();
@@ -102,6 +139,7 @@ export function TrackingAndTriageSection({
 
   const loadAllRequests = async () => {
     setTriageLoading(true);
+    setTriageError(null);
     try {
       const list = await listAllAidRequests();
       setAllRequests(list);
@@ -110,7 +148,8 @@ export function TrackingAndTriageSection({
         nextDrafts[item.id] = item.triageNotes ?? '';
       });
       setNotesDraft(nextDrafts);
-    } catch {
+    } catch (err) {
+      setTriageError(formatFriendlyError(err));
       setAllRequests([]);
     } finally {
       setTriageLoading(false);
@@ -127,31 +166,67 @@ export function TrackingAndTriageSection({
 
   useEffect(() => {
     if (activeTab === 'triage') {
-      loadAllRequests();
+      void loadAllRequests();
     }
-  }, [activeTab, refreshTrigger]);
+  }, [activeTab, refreshTrigger, adminUser?.uid]);
 
-  const handleUpdateStatus = async (id: string, status: RequestStatus) => {
+  const handleAdminSignIn = async () => {
+    setAuthBusy(true);
+    setTriageError(null);
     try {
-      const updated = await updateAidRequestStatus(id, status, notesDraft[id] ?? '');
-      if (updated) {
-        setAllRequests((prev) =>
-          prev.map((item) => (item.id === id ? updated : item))
-        );
-      }
-    } catch {
-      // Ignore transient error
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setTriageError(formatFriendlyError(err));
+    } finally {
+      setAuthBusy(false);
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleAdminSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const handlePreviewDocument = async (req: AidRequestRecord) => {
+    setTriageError(null);
+    const title =
+      req.categoryId === 'medicacoes'
+        ? `Receita Atualizada — ${req.fullName}`
+        : `RG (Frente) — ${req.fullName}`;
     try {
-      const ok = await deleteAidRequest(id);
-      if (ok) {
-        setAllRequests((prev) => prev.filter((item) => item.id !== id));
+      const src = await fetchDocumentPhotoForRequest(req);
+      if (src) {
+        setPreviewPhoto({ title, src });
+      } else {
+        setTriageError('Documento indisponível ou acessível apenas com login coordenador na nuvem.');
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      setTriageError(formatFriendlyError(err));
+    }
+  };
+
+  const handleUpdateStatus = async (req: AidRequestRecord, status: RequestStatus) => {
+    setTriageError(null);
+    try {
+      const updated = await updateAidRequestStatus(req, status, notesDraft[req.id] ?? '');
+      if (updated) {
+        setAllRequests((prev) =>
+          prev.map((item) => (item.id === req.id ? updated : item))
+        );
+      }
+    } catch (err) {
+      setTriageError(formatFriendlyError(err));
+    }
+  };
+
+  const handleDelete = async (req: AidRequestRecord) => {
+    setTriageError(null);
+    try {
+      const ok = await deleteAidRequest(req);
+      if (ok) {
+        setAllRequests((prev) => prev.filter((item) => item.id !== req.id));
+      }
+    } catch (err) {
+      setTriageError(formatFriendlyError(err));
     }
   };
 
@@ -317,14 +392,46 @@ export function TrackingAndTriageSection({
                   Total registrado no sistema: <span className="font-mono-tabular">{allRequests.length}</span>
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={loadAllRequests}
-                className="min-h-[40px] px-4 py-2 rounded-xl border border-stone-300 dark:border-zinc-700 text-xs font-semibold text-stone-800 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-              >
-                Atualizar Lista
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {adminUser ? (
+                  <button
+                    type="button"
+                    onClick={handleAdminSignOut}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Nuvem Firestore ({adminUser.email}) · Sair
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={handleAdminSignIn}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 transition-colors"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    {authBusy ? 'Conectando...' : 'Acesso Coordenação (Firestore)'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={loadAllRequests}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-stone-300 dark:border-zinc-700 text-xs font-semibold text-stone-800 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  Atualizar Lista
+                </button>
+              </div>
             </div>
+
+            {triageError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 text-xs sm:text-sm text-red-900 dark:text-red-200"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{triageError}</span>
+              </div>
+            )}
 
             {triageLoading ? (
               <p className="py-8 text-center text-sm text-stone-500 dark:text-zinc-400">
@@ -345,10 +452,8 @@ export function TrackingAndTriageSection({
                 {allRequests.map((req) => {
                   const meta = STATUS_META[req.status] ?? STATUS_META.recebido;
                   const StatusIcon = meta.Icon;
-                  const docSrc = req.rgFrontPhoto || req.prescriptionPhoto;
-                  const docTitle = req.rgFrontPhoto
-                    ? `RG (Frente) — ${req.fullName}`
-                    : `Receita Atualizada — ${req.fullName}`;
+                  const hasLocalDoc = Boolean(req.rgFrontPhoto || req.prescriptionPhoto);
+                  const canViewDoc = hasLocalDoc || Boolean(adminUser);
 
                   return (
                     <div
@@ -417,10 +522,10 @@ export function TrackingAndTriageSection({
                             <StatusIcon className="w-4 h-4" />
                             {meta.label}
                           </span>
-                          {docSrc && (
+                          {canViewDoc && (
                             <button
                               type="button"
-                              onClick={() => setPreviewPhoto({ title: docTitle, src: docSrc })}
+                              onClick={() => void handlePreviewDocument(req)}
                               className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-stone-800 dark:text-zinc-200 hover:bg-stone-100"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -429,7 +534,7 @@ export function TrackingAndTriageSection({
                           )}
                           <button
                             type="button"
-                            onClick={() => handleDelete(req.id)}
+                            onClick={() => void handleDelete(req)}
                             className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                             aria-label={`Excluir solicitação ${req.protocol}`}
                           >
@@ -453,7 +558,7 @@ export function TrackingAndTriageSection({
                             <button
                               key={st}
                               type="button"
-                              onClick={() => handleUpdateStatus(req.id, st)}
+                              onClick={() => void handleUpdateStatus(req, st)}
                               className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                                 req.status === st
                                   ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-stone-900 dark:border-zinc-100'

@@ -1,0 +1,6 @@
+{
+  "name": "Projeto Amor no Coração",
+  "description": "Portal assistencial da ONG Projeto Amor no Coração para solicitação gratuita de cadeiras de rodas, cadeiras higiênicas, muletas, andadores, camas hospitalares, próteses de perna sob medida, fraldas geriátricas e medicações.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

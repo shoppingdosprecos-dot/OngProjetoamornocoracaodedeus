@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  html.font-large {
+    font-size: 18px;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.studio-pedestal {
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, #f4f4f5 68%, #e4e4e7 100%);
+}
+
+.dark .studio-pedestal {
+  background: radial-gradient(circle at 50% 35%, #27272a 0%, #141416 75%, #09090b 100%);
+}
+
+/* 3D Rotating Showcase Stage */
+.scene-3d {
+  perspective: 1100px;
+}
+
+.card-3d-spin {
+  transform-style: preserve-3d;
+  animation: turntable-3d 11s linear infinite;
+  will-change: transform;
+}
+
+.group:hover .card-3d-spin,
+.scene-3d:hover .card-3d-spin {
+  animation-play-state: paused;
+}
+
+.face-3d {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.face-3d-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateY(180deg);
+}
+
+@keyframes turntable-3d {
+  0% {
+    transform: rotateY(0deg) rotateX(3deg);
+  }
+  25% {
+    transform: rotateY(90deg) rotateX(0deg);
+  }
+  50% {
+    transform: rotateY(180deg) rotateX(-3deg);
+  }
+  75% {
+    transform: rotateY(270deg) rotateX(0deg);
+  }
+  100% {
+    transform: rotateY(360deg) rotateX(3deg);
+  }
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: eq-bar 0.85s ease-in-out infinite;
+  transform-origin: bottom;
+}
+.animate-eq-2 {
+  animation: eq-bar 0.65s ease-in-out 0.15s infinite;
+  transform-origin: bottom;
+}
+.animate-eq-3 {
+  animation: eq-bar 0.95s ease-in-out 0.3s infinite;
+  transform-origin: bottom;
+}

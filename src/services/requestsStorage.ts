@@ -351,14 +351,6 @@ export async function submitAidRequest(payload: AidRequestPayload): Promise<AidR
   };
 
   await putLocalRecord(savedRecord);
-
-  // Sync non-blocking to local Express /api/requests when available
-  void fetch('/api/requests', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).catch(() => undefined);
-
   return savedRecord;
 }
 
@@ -576,8 +568,5 @@ export async function deleteAidRequest(record: AidRequestRecord): Promise<boolea
   }
 
   await deleteLocalRecord(record.id);
-  void fetch(`/api/requests/${encodeURIComponent(record.id)}`, { method: 'DELETE' }).catch(
-    () => undefined
-  );
   return true;
 }

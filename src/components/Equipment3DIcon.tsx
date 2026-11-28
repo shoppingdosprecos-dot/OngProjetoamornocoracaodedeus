@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AidCatalogItem } from '../data/catalog';
+import type { AidCatalogItem } from '../catalogItems';
 
 const OFFICIAL_LOGO_URL = '/assets/aistudio/file_00000000dc5071f58b558f9bdbc485f5_942780d2.png';
 

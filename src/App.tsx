@@ -13,7 +13,7 @@ import { Equipment3DIcon } from './components/Equipment3DIcon';
 import { ProjectMusicPlayer } from './components/ProjectMusicPlayer';
 import { RequestFormSection } from './components/RequestFormSection';
 import { TrackingAndTriageSection } from './components/TrackingAndTriageSection';
-import { AID_CATALOG, HERO_IMAGE_URL } from './data/catalog';
+import { AID_CATALOG, HERO_IMAGE_URL } from './catalogItems';
 import type { AidCategoryId, AidRequestRecord } from './types/aid';
 
 const OFFICIAL_LOGO_URL = '/assets/aistudio/file_00000000dc5071f58b558f9bdbc485f5_942780d2.png';

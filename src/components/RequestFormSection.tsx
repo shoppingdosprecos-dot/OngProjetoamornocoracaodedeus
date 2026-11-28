@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { AID_CATALOG, type AidCatalogItem } from '../data/catalog';
+import { AID_CATALOG, type AidCatalogItem } from '../catalogItems';
 import type { AidCategoryId, AidRequestRecord, DiaperSize } from '../types/aid';
 import { Equipment3DIcon } from './Equipment3DIcon';
 import { StudioCameraModal } from './StudioCameraModal';
